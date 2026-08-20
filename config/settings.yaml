@@ -1,0 +1,19 @@
+# Zeitgeist pipeline settings.
+# data_dir can be overridden with the ZEITGEIST_DATA_DIR env var (see .env.example).
+
+data_dir: C:/Users/asus/zeitgeist-data
+
+sources:
+  gdelt:
+    enabled: true
+    # how many 15-minute batches to pull on the very first run (backfill)
+    initial_backfill_batches: 8
+  rss:
+    enabled: true
+    feeds_file: config/rss_feeds.yaml
+  reddit:
+    # Reddit requires pre-approval of OAuth apps (late-2025 policy). Enable once
+    # the app is approved and credentials are in .env.
+    enabled: false
+    subreddits: [worldnews, news, geopolitics]
+    limit_per_subreddit: 50

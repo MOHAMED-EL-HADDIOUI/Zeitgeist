@@ -1,0 +1,22 @@
+version: 2
+
+models:
+  - name: gold_daily_source_volume
+    description: Daily GDELT event volume by source domain with tone.
+    columns:
+      - name: event_date
+        tests: [not_null]
+      - name: source_domain
+        tests: [not_null]
+      - name: event_count
+        tests: [not_null]
+
+  - name: gold_top_domains
+    description: Daily top domains across GDELT + RSS streams.
+    columns:
+      - name: event_date
+        tests: [not_null]
+      - name: domain
+        tests: [not_null]
+      - name: total_mentions
+        tests: [not_null]

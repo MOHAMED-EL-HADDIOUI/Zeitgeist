@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.ruff_cache/
+.pytest_cache/
+
+# Environment / secrets
+.env
+.claude/settings.json
+
+# Data & runtime state (live outside the repo; see ZEITGEIST_DATA_DIR)
+data/
+*.duckdb
+*.duckdb.wal
+
+# dbt artifacts
+dbt/target/
+dbt/logs/
+dbt/dbt_packages/
+
+# Terraform
+terraform/**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+.terraform.lock.hcl
+
+# Great Expectations
+quality/gx/uncommitted/
+
+# Misc
+*.tmp
+~$*
+/.claude/

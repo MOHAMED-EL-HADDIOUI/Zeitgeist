@@ -1,0 +1,48 @@
+# Bronze sources. One file on purpose: dbt registers every source at parse time
+# before any `enabled` flag is honored, so two files defining bronze.gdelt_events
+# collide. The per-target difference is only the duckdb-specific external_location
+# (parquet glob); dbt-athena ignores that key and resolves Glue-registered tables.
+#
+# Local (duckdb): {lake_root}/bronze/{table}/date=*/hour=* parquet globs.
+# Cloud (athena): Glue crawler registers the same hive layout; nothing extra here.
+version: 2
+
+sources:
+  - name: bronze
+    description: >
+      Raw landed data. LocalFSWriter produces {lake_root}/bronze/{table}/date=*/hour=*.
+      All payload columns are strings (GDELT) or feed-normalized text (RSS);
+      typing happens in silver.
+    tables:
+      - name: gdelt_events
+        description: GDELT 2.0 export.CSV batches, all 61 columns as strings + batch_ts/ingested_at.
+        config:
+          external_location: "{% if target.type == 'duckdb' %}{{ env_var('ZEITGEIST_LAKE_DIR', 'C:/Users/asus/zeitgeist-data/lake') }}/bronze/gdelt_events/**/*.parquet{% endif %}"
+        loaded_at_field: ingested_at
+        freshness:
+          warn_after: {count: 2, period: hour}
+          error_after: {count: 24, period: hour}
+        columns:
+          - name: globaleventid
+          - name: batch_ts
+
+      - name: gdelt_gkg
+        description: GDELT 2.0 GKG batches landed raw (27 top-level columns, parsing deferred).
+        config:
+          external_location: "{% if target.type == 'duckdb' %}{{ env_var('ZEITGEIST_LAKE_DIR', 'C:/Users/asus/zeitgeist-data/lake') }}/bronze/gkg/**/*.parquet{% endif %}"
+        loaded_at_field: ingested_at
+        freshness:
+          warn_after: {count: 2, period: hour}
+          error_after: {count: 24, period: hour}
+
+      - name: rss_articles
+        description: Public RSS articles, UTC-normalized, link-hash deduped across runs.
+        config:
+          external_location: "{% if target.type == 'duckdb' %}{{ env_var('ZEITGEIST_LAKE_DIR', 'C:/Users/asus/zeitgeist-data/lake') }}/bronze/rss/**/*.parquet{% endif %}"
+        loaded_at_field: ingested_at
+        freshness:
+          warn_after: {count: 6, period: hour}
+          error_after: {count: 24, period: hour}
+        columns:
+          - name: link
+          - name: published_utc

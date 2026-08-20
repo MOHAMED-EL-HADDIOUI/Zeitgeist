@@ -1,0 +1,30 @@
+# Zeitgeist dbt project.
+#
+# Dual-target by design: every model is ANSI SQL; dialect differences live in
+# exactly three macros (parse_batch_ts, json_get_element, regexp_extract_first).
+# The bronze layer differs per target because DuckDB reads parquet globs
+# directly while Athena resolves Glue-registered tables - hence two sources
+# files selected by `--vars '{"target_name": "..."}'` (see profiles.yml).
+
+name: zeitgeist
+version: "0.1.0"
+config-version: 2
+require-dbt-version: [">=1.11.0", "<2.0.0"]
+
+# target_name flips nothing at parse time today (single sources.yml, target-
+# conditional external_location); kept for future per-target model toggles.
+vars:
+  target_name: duckdb
+
+models:
+  zeitgeist:
+    staging:
+      +schema: staging
+    silver:
+      +schema: silver
+    gold:
+      +schema: gold
+
+profile: zeitgeist
+target-path: target
+clean-targets: [target, dbt_packages]

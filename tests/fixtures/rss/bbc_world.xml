@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>BBC News - World</title>
+    <link>https://www.bbc.co.uk/news/world</link>
+    <description>BBC World News</description>
+    <item>
+      <title>Summit reaches historic climate accord</title>
+      <link>https://www.bbc.co.uk/news/world-12345678</link>
+      <description>World leaders agreed on new emissions targets.</description>
+      <pubDate>Mon, 17 Aug 2026 10:15:00 GMT</pubDate>
+      <dc:author>By Jane Doe</dc:author>
+    </item>
+    <item>
+      <title>Markets rally after trade deal</title>
+      <link>https://www.bbc.co.uk/news/business-87654321</link>
+      <description>Equities climbed on the announcement.</description>
+      <pubDate>Mon, 17 Aug 2026 08:00:00 GMT</pubDate>
+    </item>
+    <item>
+      <title>Duplicate headline</title>
+      <link>https://www.bbc.co.uk/news/world-12345678</link>
+      <description>Same link as the first item.</description>
+      <pubDate>Mon, 17 Aug 2026 11:00:00 GMT</pubDate>
+    </item>
+  </channel>
+</rss>

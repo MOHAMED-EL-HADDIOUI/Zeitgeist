@@ -1,0 +1,24 @@
+version: 2
+
+models:
+  - name: stg_gdelt_events
+    description: GDELT 2.0 events, all-string pass-through from bronze parquet.
+    columns:
+      - name: globaleventid
+        tests: [not_null]
+      - name: batch_ts
+        tests: [not_null]
+
+  - name: stg_gdelt_gkg
+    description: GDELT GKG raw pass-through (parsing deferred to Phase 3).
+    columns:
+      - name: gkg_record_id
+        tests: [not_null]
+
+  - name: stg_rss_articles
+    description: RSS articles, UTC-normalized, from bronze parquet.
+    columns:
+      - name: link
+        tests: [not_null, unique]
+      - name: published_utc
+        tests: [not_null]

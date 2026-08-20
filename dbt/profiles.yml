@@ -1,0 +1,24 @@
+# Zeitgeist profiles. `dbt build` is always launched with
+# --profiles-dir pointing here and --target duckdb (see zeitgeist dbt in cli.py).
+#
+# duckdb target: single-writer file. The ingesters never touch it; the dashboard
+# opens it read_only=True.
+# athena target: cloud phase. Not executed yet (no AWS credentials); kept as the
+# shape the cloud deploy will use.
+
+zeitgeist:
+  target: duckdb
+  outputs:
+    duckdb:
+      type: duckdb
+      path: "{{ env_var('ZEITGEIST_DUCKDB_PATH', 'C:/Users/asus/zeitgeist-data/dbt/zeitgeist.duckdb') }}"
+      schema: main
+      threads: 4
+    athena:
+      type: athena
+      s3_staging_dir: "{{ env_var('ZEITGEIST_ATHENA_STAGING', 's3://zeitgeist-athena-staging/') }}"
+      region_name: us-east-1
+      schema: zeitgeist
+      database: awsdatacatalog
+      work_group: primary
+      threads: 4

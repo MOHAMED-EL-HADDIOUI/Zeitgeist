@@ -1,0 +1,52 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "zeitgeist"
+version = "0.1.0"
+description = "News & social-media trend intelligence platform - batch pipeline (Phase 1)"
+readme = "README.md"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    # HTTP + parsing
+    "requests>=2.32",
+    "feedparser>=6.0.14",
+    "tenacity>=9",
+    # lake
+    "pyarrow>=17",
+    "duckdb>=1.4,<1.6",
+    # config
+    "python-dotenv>=1",
+    "pyyaml>=6",
+    # transform - dbt v2/Fusion is a trap: both adapters pin the 1.x line, pin all three
+    "dbt-core>=1.11,<2.0",
+    "dbt-duckdb==1.11.0",
+    "dbt-athena==1.11.0",
+    # quality - v1 API only (v0.x was removed but dominates search results)
+    "great-expectations>=1.20,<2",
+    # serving / cloud / sources
+    "streamlit>=1.38",
+    "boto3>=1.35",
+    "praw>=7.7",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[project.scripts]
+zeitgeist = "zeitgeist.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+zeitgeist = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"

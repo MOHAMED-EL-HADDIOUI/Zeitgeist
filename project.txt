@@ -1,0 +1,56 @@
+Good combo — social + news gives real narrative depth, and going full cloud means every skill on the resume is the "real" version, not a toy substitute.
+
+## Zeitgeist — a real-time news & social-media trend intelligence platform
+
+(Working title — call it whatever you like.)
+
+Most "data engineer portfolio" pipelines just move data from A to B and stop. This one has an actual analytical product at the end: it tracks how a story moves between mainstream news and social media, and computes what you could call a **narrative-lag score** — which side broke a topic first, and by how many minutes or hours. When a topic's social volume spikes with no news coverage yet, that's your anomaly / breaking-news signal. It's the same basic idea behind tools like Dataminr or Brandwatch — except you built it, end to end, and can explain every layer in an interview.
+
+**The data (all free, all real — I checked current terms, since a couple of these move fast):**
+
+- **Bluesky Jetstream** — a public WebSocket firehose of essentially every post, like, and follow on Bluesky, run officially by Bluesky and requiring no authentication at all, and noticeably lighter than the raw protocol firehose it sits on top of. This is your genuine real-time stream — a much better differentiator than the X/Twitter API, which most older tutorials still assume is free.
+- **Reddit (via PRAW)** — still free for non-commercial use, up to about 100 queries per minute over OAuth. Two things changed recently though: Reddit now requires pre-approval for new apps under a policy introduced in late 2025, and the old trick of appending .json to a URL without logging in stopped working in May 2026 — so register a proper OAuth app from day one.
+- **GDELT** — a free, continuously updated global news-event database backed by Google Jigsaw, covering 100+ languages and refreshing every 15 minutes, available as raw file downloads or through BigQuery at no cost. Real newsrooms and researchers use this — not a toy dataset.
+- **Public RSS** (BBC, Reuters, Al Jazeera, etc.) — free, no auth, effectively no rate limit.
+
+Here's how the pieces connect:### What's inside each stage
+
+| Layer | Does what | Tools |
+|---|---|---|
+| Ingestion | Pull all 4 sources on a schedule or continuously | Lambda + EventBridge Scheduler (Reddit, GDELT, RSS); a small EC2/Fargate task for the always-open Bluesky WebSocket |
+| Streaming backbone | Central bus everything flows through | Redpanda (Kafka-API compatible), self-hosted via Docker |
+| Stream processing | Real-time enrichment + windowed trend counts | Python consumer (confluent-kafka) running sentiment (VADER) + entity extraction (spaCy) |
+| Batch / large reprocessing | Compact small files, backfills, heavier transforms | AWS Glue (serverless Spark) — runs on a schedule, not always-on, so it stays cheap |
+| Lakehouse | Durable storage, medallion layers | S3 + Apache Iceberg tables (bronze → silver → gold) |
+| Query & transform | SQL modeling, tests, docs | Athena (serverless SQL) + dbt |
+| Serving | Expose curated data | API Gateway + Lambda, a Streamlit or static dashboard on S3/CloudFront |
+
+And the layer that wraps around all of it — this is what makes it feel like a real platform instead of a script:
+
+| Concern | Tools |
+|---|---|
+| Orchestration | Airflow DAGs (built and demoed locally via Docker — cheap, and the resume keyword every job posting asks for) + Step Functions/EventBridge for the actual always-on cloud schedule |
+| Infrastructure as code | Terraform — every resource defined, `apply`/`destroy` on demand |
+| CI/CD | GitHub Actions — lint, test, `terraform plan`, deploy Lambda + dbt on merge |
+| Data quality | dbt tests + Great Expectations |
+| Monitoring & cost guardrails | CloudWatch alarms, AWS Budgets |
+
+(On GCP the same shapes map to Pub/Sub or self-hosted Kafka, Dataflow/Dataproc, BigQuery + GCS, and Cloud Composer; on Azure, Event Hubs, Databricks, and ADLS + Synapse. I'd still build it on AWS first — it's the most requested in job postings — but the architecture ports cleanly if you ever want to.)
+
+### Before you spin anything up
+
+Worth knowing up front, because it changes how you should build this: AWS's free tier isn't what older tutorials describe anymore. If your AWS account is new, you don't get 12 months of free EC2/RDS/S3 — you get roughly $200 in credit (up to $300 if you complete the onboarding tasks), and it has to last 6 months, after which the account either closes automatically or starts billing at standard rates. If your account predates July 2025, you're still on the old 12-month tier — worth checking which one you're on. Either way, a separate "Always Free" tier (Lambda's 1M requests + 400,000 GB-seconds a month, DynamoDB, SNS, CloudFront, and 30+ others) never expires and doesn't touch your credit balance at all — which is exactly why the design above puts anything that needs to run forever on Lambda, and treats the always-on pieces (the Redpanda broker, the Bluesky listener) as things funded by your starter credit during active build weeks, torn down with `terraform destroy` when you're not demoing. If you do decide to keep that small instance running long-term, budget around $7-8/month for a t3.micro — everything else in this design should stay close to $0.
+
+One more thing, before writing any pipeline code: set an AWS Budget with an alert **and** an automated action — a small Lambda that stops your tagged EC2 instance the moment spend crosses a threshold. Twenty minutes of setup, and "I designed cost guardrails into the pipeline itself" is a genuinely good line in an interview — most junior candidates never think to mention it.
+
+### Build it in phases
+
+| Phase | Build | Proves |
+|---|---|---|
+| 0 — day 1 | Budget + auto-shutoff guardrail, GitHub repo, Terraform skeleton | Cost discipline, IaC basics |
+| 1 — weeks 1-2 | GDELT + RSS → Lambda → S3 bronze → dbt → Athena gold tables → a basic dashboard | Batch ETL, lakehouse, SQL modeling |
+| 2 — weeks 3-4 | Redpanda on EC2, Bluesky + Reddit producers, streaming consumer with sentiment/NER + windowed counts | Real streaming, event processing |
+| 3 — week 5 | The narrative-lag metric + anomaly/breaking-news detection, alerts via SNS | Your differentiator — original analytics, not a tutorial clone |
+| 4 — week 6+ | CI/CD, monitoring dashboards, polished public dashboard, README + demo video | Production polish, presentation |
+
+You've got something screenshot-worthy after phase 1, and something genuinely impressive after phase 3. Phase 4 is what turns it from "a project I did" into "a project I can demo live."

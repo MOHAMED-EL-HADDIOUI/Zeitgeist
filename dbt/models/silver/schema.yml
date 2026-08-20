@@ -1,0 +1,26 @@
+version: 2
+
+models:
+  - name: silver_gdelt_events
+    description: >
+      Cross-batch deduped GDELT events (latest batch wins per GlobalEventID),
+      explicitly typed, UTC-naive timestamps.
+    columns:
+      - name: event_id
+        tests: [unique, not_null]
+      - name: event_ingested_utc
+        tests: [not_null]
+      - name: batch_ts
+        tests: [not_null]
+      - name: source_url
+        tests: [not_null]
+
+  - name: silver_rss_articles
+    description: Cross-feed deduped RSS articles, typed, UTC-naive.
+    columns:
+      - name: link
+        tests: [unique, not_null]
+      - name: published_utc
+        tests: [not_null]
+      - name: article_domain
+        tests: [not_null]

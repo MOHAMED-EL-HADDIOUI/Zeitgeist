@@ -1,0 +1,13 @@
+# Curated public RSS feeds for the news side of the trend signal.
+# Note: Reuters discontinued its public RSS feeds in 2020; NPR + DW stand in.
+feeds:
+  - name: bbc_world
+    url: https://feeds.bbci.co.uk/news/world/rss.xml
+  - name: aljazeera_news
+    url: https://www.aljazeera.com/xml/rss/all.xml
+  - name: guardian_world
+    url: https://www.theguardian.com/world/rss
+  - name: npr_news
+    url: https://feeds.npr.org/1001/rss.xml
+  - name: dw_news
+    url: https://rss.dw.com/rdf/rss-en-all
