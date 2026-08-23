@@ -6,6 +6,7 @@ __pycache__/
 build/
 dist/
 .ruff_cache/
+.mypy_cache/
 .pytest_cache/
 
 # Environment / secrets
@@ -28,7 +29,8 @@ terraform/**/.terraform/
 *.tfstate.*
 *.tfvars
 !*.tfvars.example
-.terraform.lock.hcl
+# .terraform.lock.hcl is tracked on purpose: pin provider versions for
+# reproducible validate/plan across machines and CI.
 
 # Great Expectations
 quality/gx/uncommitted/

@@ -8,6 +8,7 @@ from zeitgeist.checkpoint import (
     MAX_SEEN_LINKS,
     CheckpointStore,
     GdeltCheckpoint,
+    RedditCheckpoint,
     RssCheckpoint,
 )
 
@@ -52,3 +53,22 @@ def test_rss_ring_is_bounded(tmp_path):
 def test_link_hash_is_stable_and_distinct():
     assert RssCheckpoint.link_hash("https://x/a") == RssCheckpoint.link_hash("https://x/a")
     assert RssCheckpoint.link_hash("https://x/a") != RssCheckpoint.link_hash("https://x/b")
+
+
+def test_reddit_checkpoint_is_isolated_from_rss(tmp_path):
+    """Regression: cmd_ingest used to hand both ingesters the same
+    RssCheckpoint, so reddit link hashes evicted rss dedupe history on
+    overflow. Each source must own its own checkpoint file."""
+    rss = RssCheckpoint(CheckpointStore(tmp_path))
+    reddit = RedditCheckpoint(CheckpointStore(tmp_path))
+
+    reddit.add({"reddit_hash_1"})
+    assert rss.seen() == set()  # reddit writes never leak into the rss ring
+    assert not (tmp_path / "rss.json").exists()
+
+    rss.add({"rss_hash_1"})
+    assert reddit.seen() == {"reddit_hash_1"}
+    assert (tmp_path / "rss.json").exists() and (tmp_path / "reddit.json").exists()
+
+    # and each round-trips through its own file
+    assert RedditCheckpoint(CheckpointStore(tmp_path)).seen() == {"reddit_hash_1"}

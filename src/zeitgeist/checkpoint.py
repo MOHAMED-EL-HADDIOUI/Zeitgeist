@@ -98,10 +98,16 @@ class GdeltCheckpoint:
         self.store.save("gdelt", state)
 
 
-class RssCheckpoint:
-    """Bounded set of sha256(link) seen across runs - newest links win on overflow."""
+class LinkSeenCheckpoint:
+    """Bounded set of sha256(link) seen across runs - newest links win on overflow.
+
+    Base class for link-hash dedupe. Subclasses MUST override SOURCE so each
+    ingester owns an isolated checkpoint file: sharing one ring across sources
+    lets one source's traffic evict the other's dedupe history on overflow.
+    """
 
     KEY = "seen_links"
+    SOURCE = "rss"
 
     def __init__(self, store: CheckpointStore):
         self.store = store
@@ -111,11 +117,21 @@ class RssCheckpoint:
         return hashlib.sha256(url.encode("utf-8")).hexdigest()
 
     def seen(self) -> set[str]:
-        return set(self.store.load("rss").get(self.KEY, []))
+        return set(self.store.load(self.SOURCE).get(self.KEY, []))
 
     def add(self, hashes: set[str]) -> None:
-        state = self.store.load("rss")
+        state = self.store.load(self.SOURCE)
         existing = state.get(self.KEY, [])
         merged = existing + [h for h in sorted(hashes) if h not in set(existing)]
         state[self.KEY] = merged[-MAX_SEEN_LINKS:]
-        self.store.save("rss", state)
+        self.store.save(self.SOURCE, state)
+
+
+class RssCheckpoint(LinkSeenCheckpoint):
+    SOURCE = "rss"
+
+
+class RedditCheckpoint(LinkSeenCheckpoint):
+    """Isolated from RssCheckpoint: reddit.json, not the shared rss ring."""
+
+    SOURCE = "reddit"

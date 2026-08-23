@@ -8,6 +8,9 @@ sources:
     enabled: true
     # how many 15-minute batches to pull on the very first run (backfill)
     initial_backfill_batches: 8
+    # per-run catch-up cap (0 = unlimited): a long-downtime backlog drains
+    # oldest-first across runs instead of blowing one run's time budget
+    max_batches_per_run: 32
   rss:
     enabled: true
     feeds_file: config/rss_feeds.yaml

@@ -1,9 +1,10 @@
 -- Gold: daily event volume by source domain + tone. Drives the dashboard's
--- "which outlets are moving the story" view.
+-- "which outlets are moving the story" view. event_date is the real GDELT
+-- event date (SQLDATE), not the ingest batch date.
 {{ config(materialized="table") }}
 
 select
-    cast(batch_ts as date) as event_date,
+    event_date,
     source_domain,
     count(*) as event_count,
     sum(num_articles) as total_articles,

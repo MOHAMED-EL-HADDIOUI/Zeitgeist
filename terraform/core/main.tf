@@ -60,6 +60,22 @@ resource "aws_s3_bucket_lifecycle_configuration" "lake" {
       days_after_initiation = 7
     }
   }
+
+  # Bronze grows one small parquet per source per 15-min grid tick; tier aged
+  # partitions down so storage cost stays flat against the budget constraint.
+  rule {
+    id     = "tier-bronze-to-ia"
+    status = "Enabled"
+
+    filter {
+      prefix = "bronze/"
+    }
+
+    transition {
+      days          = 90
+      storage_class = "STANDARD_IA"
+    }
+  }
 }
 
 # --- IAM for the ingest Lambdas -----------------------------------------------
@@ -112,11 +128,26 @@ resource "aws_iam_role_policy" "ingest" {
   policy = data.aws_iam_policy_document.ingest.json
 }
 
+# --- Encryption for Lambda environment variables --------------------------------
+
+resource "aws_kms_key" "lambda_environment" {
+  description             = "Encrypts ${var.name_prefix} Lambda environment variables"
+  deletion_window_in_days = 30
+  enable_key_rotation     = true
+}
+
+resource "aws_kms_alias" "lambda_environment" {
+  name          = "alias/${var.name_prefix}-lambda-environment"
+  target_key_id = aws_kms_key.lambda_environment.key_id
+}
+
 # --- Lambda ingesters ----------------------------------------------------------
 #
-# Package is built in CI (see Makefile) - `file(...)` would fail here because
-# the zip does not exist yet, so we reference it via filename only and let
-# plan/apply resolve it once the artifact exists.
+# Package is built in CI (see Makefile) - `filename` references the artifact
+# path, so plan/apply fail naturally if it is absent; the lifecycle
+# precondition below turns that failure into an actionable message.
+# source_code_hash drives redeploy detection and is only computed when the
+# package exists.
 
 resource "aws_lambda_function" "gdelt_ingest" {
   function_name = "${var.name_prefix}-gdelt-ingest"
@@ -128,12 +159,24 @@ resource "aws_lambda_function" "gdelt_ingest" {
 
   filename         = var.ingest_package_path
   source_code_hash = fileexists(var.ingest_package_path) ? filebase64sha256(var.ingest_package_path) : "placeholder"
+  kms_key_arn      = aws_kms_key.lambda_environment.arn
+
+  tracing_config {
+    mode = "Active"
+  }
 
   environment {
     variables = {
       ZEITGEIST_LAKE_BACKEND = "s3"
       ZEITGEIST_S3_BUCKET    = aws_s3_bucket.lake.id
       ZEITGEIST_DATA_DIR     = "/tmp"
+    }
+  }
+
+  lifecycle {
+    precondition {
+      condition     = fileexists(var.ingest_package_path)
+      error_message = "Lambda deployment package not found at '${var.ingest_package_path}'. Build it first with `make lambda-package`."
     }
   }
 }
@@ -148,6 +191,11 @@ resource "aws_lambda_function" "rss_ingest" {
 
   filename         = var.ingest_package_path
   source_code_hash = fileexists(var.ingest_package_path) ? filebase64sha256(var.ingest_package_path) : "placeholder"
+  kms_key_arn      = aws_kms_key.lambda_environment.arn
+
+  tracing_config {
+    mode = "Active"
+  }
 
   environment {
     variables = {
@@ -156,9 +204,25 @@ resource "aws_lambda_function" "rss_ingest" {
       ZEITGEIST_DATA_DIR     = "/tmp"
     }
   }
+
+  lifecycle {
+    precondition {
+      condition     = fileexists(var.ingest_package_path)
+      error_message = "Lambda deployment package not found at '${var.ingest_package_path}'. Build it first with `make lambda-package`."
+    }
+  }
 }
 
 # --- EventBridge Scheduler -----------------------------------------------------
+
+# Dead-letter queue for ingest invocations the scheduler gives up on: without
+# it, a failed grid tick after retries vanishes silently (the checkpoint
+# catches up on the next success, but the gap should be observable).
+resource "aws_sqs_queue" "scheduler_dlq" {
+  name                              = "${var.name_prefix}-scheduler-dlq"
+  message_retention_seconds         = 1209600 # 14 days
+  sqs_managed_sse_enabled           = true
+}
 
 data "aws_iam_policy_document" "scheduler_assume_role" {
   statement {
@@ -178,6 +242,12 @@ data "aws_iam_policy_document" "scheduler_invoke" {
       aws_lambda_function.gdelt_ingest.arn,
       aws_lambda_function.rss_ingest.arn,
     ]
+  }
+
+  statement {
+    sid       = "DlqWrite"
+    actions   = ["sqs:SendMessage"]
+    resources = [aws_sqs_queue.scheduler_dlq.arn]
   }
 }
 
@@ -201,9 +271,22 @@ resource "aws_scheduler_schedule" "gdelt_ingest" {
     mode = "OFF"
   }
 
+  # Scheduler does not retry failed invocations by default; without this a
+  # transient Lambda failure silently drops that grid tick (the checkpoint
+  # catches up on the next success, but retries shrink the gap). Ticks that
+  # exhaust retries land in the DLQ instead of vanishing.
   target {
     arn      = aws_lambda_function.gdelt_ingest.arn
     role_arn = aws_iam_role.scheduler.arn
+
+    retry_policy {
+      maximum_retry_attempts       = 2
+      maximum_event_age_in_seconds = 3600
+    }
+
+    dead_letter_config {
+      arn = aws_sqs_queue.scheduler_dlq.arn
+    }
   }
 }
 
@@ -219,5 +302,14 @@ resource "aws_scheduler_schedule" "rss_ingest" {
   target {
     arn      = aws_lambda_function.rss_ingest.arn
     role_arn = aws_iam_role.scheduler.arn
+
+    retry_policy {
+      maximum_retry_attempts       = 2
+      maximum_event_age_in_seconds = 3600
+    }
+
+    dead_letter_config {
+      arn = aws_sqs_queue.scheduler_dlq.arn
+    }
   }
 }

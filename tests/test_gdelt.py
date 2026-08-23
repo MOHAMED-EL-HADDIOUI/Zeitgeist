@@ -16,6 +16,7 @@ from zeitgeist.gdelt import (
     EVENT_COLUMNS,
     GDELT_V2_BASE,
     LASTUPDATE_URL,
+    BatchLandResult,
     ManifestEntry,
     _read_csv_all_string,
     _unzip_single,
@@ -91,6 +92,16 @@ def test_read_csv_all_string_against_real_fixture():
     assert table.column("globaleventid")[0].as_py() == "1318712752"
 
 
+def test_read_csv_tolerates_invalid_utf8():
+    """Regression (live 2026-08-23): GKG carries stray non-UTF-8 bytes in
+    entity/tone fields; strict decoding failed the whole batch. A Latin-1
+    byte like 0xE9 must survive parsing as U+FFFD instead of raising."""
+    payload = b"1\tCaf\xe9 d'Ivoire\ttail\n"
+    table = _read_csv_all_string(payload, ("c01", "c02", "c03"))
+    assert table.num_rows == 1
+    assert table.column("c02").to_pylist() == ["Caf\ufffd d'Ivoire"]
+
+
 def test_md5_verify_pass_and_fail():
     content = _export_zip_bytes()
     good = hashlib.md5(content, usedforsecurity=False).hexdigest()
@@ -156,11 +167,13 @@ def test_run_backfill_and_idempotency(tmp_path, monkeypatch):
     landed: list[datetime] = []
     monkeypatch.setattr(
         "zeitgeist.gdelt.land_batch",
-        lambda ts, writer, session=None, settings=None: landed.append(ts) or None,
+        lambda ts, writer, session=None, settings=None, **kw: landed.append(ts) or None,
     )
 
     checkpoint = GdeltCheckpoint(CheckpointStore(tmp_path))
-    settings = SimpleNamespace(sources=SimpleNamespace(gdelt_initial_backfill_batches=2))
+    settings = SimpleNamespace(
+        sources=SimpleNamespace(gdelt_initial_backfill_batches=2, gdelt_max_batches_per_run=0)
+    )
     session = FakeSession({LASTUPDATE_URL: FakeResponse(manifest.encode("utf-8"))})
 
     run(None, checkpoint, settings, session=session)
@@ -170,3 +183,53 @@ def test_run_backfill_and_idempotency(tmp_path, monkeypatch):
     landed.clear()
     run(None, checkpoint, settings, session=session)
     assert landed == []  # nothing new since the checkpoint
+
+
+def test_run_caps_backlog_oldest_first(tmp_path, monkeypatch):
+    """A long-downtime backlog must drain oldest-first within max_batches_per_run,
+    so the checkpoint advances in order and no grid tick is skipped."""
+    monkeypatch.setattr("zeitgeist.gdelt.fetch_bytes", lambda session, url, **kw: b"")
+    manifest_text = (
+        f"100 {'a' * 32} {GDELT_V2_BASE}20260818040000.export.CSV.zip\n"
+        f"100 {'c' * 32} {GDELT_V2_BASE}20260818040000.gkg.csv.zip\n"
+    )
+    monkeypatch.setattr(
+        "zeitgeist.gdelt.parse_manifest", lambda text: parse_manifest(manifest_text)
+    )
+    monkeypatch.setattr(
+        "zeitgeist.gdelt.land_batch",
+        lambda ts, writer, session=None, settings=None, **kw: BatchLandResult(batch_ts=ts),
+    )
+
+    checkpoint = GdeltCheckpoint(CheckpointStore(tmp_path))
+    settings = SimpleNamespace(
+        sources=SimpleNamespace(gdelt_initial_backfill_batches=0, gdelt_max_batches_per_run=3)
+    )
+    # backlog of 16 batches (00:00 exclusive .. 04:00 inclusive), cap = 3
+    session = FakeSession({LASTUPDATE_URL: FakeResponse(manifest_text.encode("utf-8"))})
+    checkpoint.set_last_batch(datetime(2026, 8, 18, 0, 0))
+
+    results = run(None, checkpoint, settings, session=session)
+    assert [r.batch_ts for r in results] == [
+        datetime(2026, 8, 18, 0, 15),
+        datetime(2026, 8, 18, 0, 30),
+        datetime(2026, 8, 18, 0, 45),
+    ]
+    assert checkpoint.last_batch() == datetime(2026, 8, 18, 0, 45)
+
+
+def test_land_batch_verifies_manifest_entry_when_available(tmp_path):
+    """The latest batch's bytes are checked against lastupdate.txt md5+size;
+    a tampered download fails loudly instead of landing poisoned bronze."""
+    ts = datetime(2026, 8, 18, 0, 0)
+    url = batch_url("export", ts)
+    content = _export_zip_bytes()
+    bad_md5 = ManifestEntry(
+        kind="export", size=len(content), md5="0" * 32, url=url, filename=Path(url).name
+    )
+    session = FakeSession({url: FakeResponse(content)})
+    writer = LocalFSWriter(tmp_path)
+
+    with pytest.raises(ValueError, match="md5"):
+        land_batch(ts, writer, session=session, manifest_by_name={Path(url).name: bad_md5})
+    assert list((tmp_path / "bronze").rglob("*.parquet")) == []  # nothing landed

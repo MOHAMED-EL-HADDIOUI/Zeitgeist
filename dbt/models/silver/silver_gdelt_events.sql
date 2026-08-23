@@ -22,6 +22,9 @@ with batched as (
 
 select
     cast(globaleventid as bigint) as event_id,
+    -- when the event happened (SQLDATE); falls back to the batch date only
+    -- when GDELT omits it, so backfilled days keep their true event dates
+    coalesce({{ parse_sql_date("sqldate") }}, cast(batch_ts as date)) as event_date,
     {{ parse_batch_ts("dateadded") }} as event_ingested_utc,
     cast(nullif(nummentions, '') as integer) as num_mentions,
     cast(nullif(numsources, '') as integer) as num_sources,

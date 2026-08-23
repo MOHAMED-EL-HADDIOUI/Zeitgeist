@@ -35,7 +35,7 @@ class ContractError(Exception):
 @dataclass(frozen=True)
 class Column:
     name: str
-    dtype: str  # 'string' | 'timestamp'
+    dtype: str  # 'string' | 'timestamp' | 'integer'
     required: bool = False
 
 
@@ -75,6 +75,9 @@ def _rss() -> tuple[Column, ...]:
 
 
 def _reddit() -> tuple[Column, ...]:
+    # Must mirror reddit.COLUMNS exactly: the writer validates every landed
+    # table against this contract, so any column added to the ingester's
+    # schema without a contract entry fails the write at ingest time.
     return (
         _c("post_id", "string", True),
         _c("subreddit", "string"),
@@ -82,6 +85,9 @@ def _reddit() -> tuple[Column, ...]:
         _c("selftext", "string"),
         _c("author", "string"),
         _c("created_utc", "timestamp", True),
+        _c("score", "integer"),
+        _c("num_comments", "integer"),
+        _c("url", "string"),
         _c("ingested_at", "timestamp", True),
     )
 
@@ -100,6 +106,17 @@ def _is_string_type(t: pa.DataType) -> bool:
 
 def _is_timestamp_type(t: pa.DataType) -> bool:
     return pat.is_timestamp(t)
+
+
+def _is_integer_type(t: pa.DataType) -> bool:
+    return pat.is_integer(t)
+
+
+_TYPE_CHECKS = {
+    "string": _is_string_type,
+    "timestamp": _is_timestamp_type,
+    "integer": _is_integer_type,
+}
 
 
 def validate_bronze_table(table_name: str, table: pa.Table) -> None:
@@ -126,8 +143,10 @@ def validate_bronze_table(table_name: str, table: pa.Table) -> None:
         c = contract_by_name.get(name)
         if c is None:
             continue
-        ok = _is_string_type(field) if c.dtype == "string" else _is_timestamp_type(field)
-        if not ok:
+        check = _TYPE_CHECKS.get(c.dtype)
+        if check is None:
+            problems.append(f"{name}: unknown contract dtype {c.dtype!r}")
+        elif not check(field):
             problems.append(f"{name}: expected {c.dtype}, got {field}")
 
     for c in contract:

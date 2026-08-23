@@ -19,7 +19,7 @@ import hashlib
 import io
 import logging
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlparse
@@ -143,12 +143,17 @@ def parse_manifest(text: str) -> list[ManifestEntry]:
     return entries
 
 
+def fetch_manifest(session: requests.Session, settings=None) -> list[ManifestEntry]:
+    """Download + parse lastupdate.txt. Entries exist only for the newest batch."""
+    return parse_manifest(
+        fetch_bytes(session, base_url(settings) + "lastupdate.txt", settings=settings).decode("utf-8")
+    )
+
+
 def latest_batch_ts(session: requests.Session | None = None, settings=None) -> datetime:
     """Newest batch timestamp according to the live manifest (UTC-naive)."""
     session = session or make_session()
-    entries = parse_manifest(
-        fetch_bytes(session, base_url(settings) + "lastupdate.txt", settings=settings).decode("utf-8")
-    )
+    entries = fetch_manifest(session, settings)
     if not entries:
         raise RuntimeError("GDELT lastupdate.txt parsed to zero entries")
     return max(e.batch_ts for e in entries)
@@ -189,13 +194,20 @@ def _read_csv_all_string(content: bytes, columns: tuple[str, ...]) -> pa.Table:
 
     quote_char=False: GDELT has no quoting - quotes inside actor names are
     literal, and quote-aware parsing would merge rows. All columns forced to
-    string via ConvertOptions (pyarrow >= 14 dropped the `schema` keyword).
+    string via ConvertOptions (pyarrow >= 14 dropped the `schema` kwarg).
+
+    GDELT files are *mostly* UTF-8 but carry stray non-UTF-8 bytes (observed
+    live in GKG entity/tone fields, e.g. Latin-1 accented names); strict
+    decoding fails the whole batch. Decoding with `errors="replace"` swaps
+    only the offending bytes for U+FFFD - one mangled character beats losing
+    a 15-minute batch.
     """
+    stream = io.BytesIO(content.decode("utf-8", errors="replace").encode("utf-8"))
     parse_opts = pcsv.ParseOptions(delimiter="\t", quote_char=False)
     convert_opts = pcsv.ConvertOptions(column_types={c: pa.string() for c in columns})
     read_opts = pcsv.ReadOptions(column_names=list(columns))
     return pcsv.read_csv(
-        io.BytesIO(content),
+        stream,
         parse_options=parse_opts,
         convert_options=convert_opts,
         read_options=read_opts,
@@ -215,13 +227,24 @@ class BatchLandResult:
     batch_ts: datetime
     events_rows: int = 0
     gkg_rows: int = 0
-    skipped: list[str] | None = None  # kinds skipped due to 404
+    skipped: list[str] = field(default_factory=list)  # kinds skipped due to 404
 
 
-def land_batch(batch_ts: datetime, writer, session: requests.Session | None = None, settings=None) -> BatchLandResult:
-    """Download, md5-verify, parse and land one 15-min batch for all kinds."""
+def land_batch(
+    batch_ts: datetime,
+    writer,
+    session: requests.Session | None = None,
+    settings=None,
+    manifest_by_name: dict[str, ManifestEntry] | None = None,
+) -> BatchLandResult:
+    """Download, md5-verify, parse and land one 15-min batch for all kinds.
+
+    `manifest_by_name` maps filename -> manifest entry for the newest batch;
+    when the fetched file has an entry, size + md5 are verified. Historical
+    backfill batches have no manifest and land on shape validation alone.
+    """
     session = session or make_session()
-    result = BatchLandResult(batch_ts=batch_ts, skipped=[])
+    result = BatchLandResult(batch_ts=batch_ts)
     for kind in KINDS:
         url = batch_url(kind, batch_ts, settings)
         try:
@@ -232,7 +255,12 @@ def land_batch(batch_ts: datetime, writer, session: requests.Session | None = No
                 result.skipped.append(kind)
                 continue
             raise
-        # manifest md5 only exists for the latest batch; batch backfills verify shape only
+        if manifest_by_name is not None:
+            filename = Path(urlparse(url).path).name
+            entry = manifest_by_name.get(filename)
+            if entry is not None:
+                verify_manifest_entry(entry, content)  # loud failure on tampered bytes
+        # historical batches verify shape only (manifest covers the latest batch)
         table = _parse_kind(kind, content, batch_ts)
         write_table = kind if kind != "export" else "gdelt_events"
         res = writer.write(write_table, batch_ts, table)
@@ -272,9 +300,19 @@ def verify_manifest_entry(entry: ManifestEntry, content: bytes) -> None:
 
 
 def run(writer, checkpoint, settings, session: requests.Session | None = None) -> list[BatchLandResult]:
-    """Ingest all batches since the checkpoint (or an initial backfill window)."""
+    """Ingest batches since the checkpoint (or an initial backfill window).
+
+    A per-run cap (sources.gdelt.max_batches_per_run, 0 = unlimited) bounds one
+    run's work so a long-downtime catch-up cannot blow a Lambda timeout: the
+    OLDEST capped batches run first, the checkpoint advances in order, and the
+    remaining backlog drains over subsequent scheduled runs.
+    """
     session = session or make_session()
-    latest = latest_batch_ts(session, settings)
+    manifest = fetch_manifest(session, settings)
+    if not manifest:
+        raise RuntimeError("GDELT lastupdate.txt parsed to zero entries")
+    latest = max(e.batch_ts for e in manifest)
+    manifest_by_name = {e.filename: e for e in manifest}
     last = checkpoint.last_batch()
     if last is None:
         backfill = settings.sources.gdelt_initial_backfill_batches
@@ -283,9 +321,17 @@ def run(writer, checkpoint, settings, session: requests.Session | None = None) -
     else:
         start = last
     batches = grid_batches(start, latest)
+    cap = int(getattr(settings.sources, "gdelt_max_batches_per_run", 32) or 0)
+    if cap > 0 and len(batches) > cap:
+        log.warning(
+            "GDELT backlog of %d batches exceeds max_batches_per_run=%d; "
+            "processing oldest %d now (checkpoint advances in order)",
+            len(batches), cap, cap,
+        )
+        batches = batches[:cap]
     results = []
     for ts in batches:
-        result = land_batch(ts, writer, session, settings)
+        result = land_batch(ts, writer, session, settings, manifest_by_name=manifest_by_name)
         checkpoint.set_last_batch(ts)
         results.append(result)
     if not results:

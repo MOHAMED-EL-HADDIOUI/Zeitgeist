@@ -36,6 +36,14 @@ class ObjectStore(ABC):
     def get(self, key: str) -> bytes:
         """Read `key`; raises StoreError if absent."""
 
+    @abstractmethod
+    def list(self, prefix: str) -> list[str]:
+        """All keys under `prefix`, in stable order."""
+
+    @abstractmethod
+    def delete(self, key: str) -> None:
+        """Remove `key`; absent keys are a no-op (idempotent)."""
+
     @staticmethod
     def _validate_key(key: str) -> None:
         if not key:
@@ -75,6 +83,22 @@ class LocalObjectStore(ObjectStore):
         if not path.exists():
             raise StoreError(f"object not found: {key}")
         return path.read_bytes()
+
+    def list(self, prefix: str) -> list[str]:
+        self._validate_key(prefix)
+        base = self.root / prefix
+        if not base.exists():
+            return []
+        return sorted(
+            p.relative_to(self.root).as_posix()
+            for p in base.rglob("*")
+            if p.is_file() and not p.name.startswith(".")
+        )
+
+    def delete(self, key: str) -> None:
+        self._validate_key(key)
+        path = self._abspath(key)
+        path.unlink(missing_ok=True)
 
 
 class S3ObjectStore(ObjectStore):
@@ -119,6 +143,24 @@ class S3ObjectStore(ObjectStore):
             return obj["Body"].read()
         except Exception as exc:
             raise StoreError(f"failed to read {key}: {exc}") from exc
+
+    def list(self, prefix: str) -> list[str]:
+        self._validate_key(prefix)
+        paginator = self._s3().get_paginator("list_objects_v2")
+        keys: list[str] = []
+        for page in paginator.paginate(Bucket=self.bucket, Prefix=prefix):
+            keys.extend(obj["Key"] for obj in page.get("Contents", []))
+        return sorted(keys)
+
+    def delete(self, key: str) -> None:
+        self._validate_key(key)
+        # Absent keys must not raise (idempotent), matching LocalObjectStore.
+        try:
+            self._s3().delete_object(Bucket=self.bucket, Key=key)
+        except Exception:
+            if not self.exists(key):
+                return
+            raise
 
 
 def make_store(settings) -> ObjectStore:

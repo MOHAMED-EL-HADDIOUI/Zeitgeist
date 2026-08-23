@@ -8,6 +8,8 @@ models:
     columns:
       - name: event_id
         tests: [unique, not_null]
+      - name: event_date
+        tests: [not_null]
       - name: event_ingested_utc
         tests: [not_null]
       - name: batch_ts

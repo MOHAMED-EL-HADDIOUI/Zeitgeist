@@ -78,3 +78,45 @@ def test_optional_null_is_allowed():
     idx = table.column_names.index("actor1name")
     table = table.set_column(idx, "actor1name", pa.array([None, "a"], type=pa.string()))
     validate_bronze_table("gdelt_events", table)  # must not raise
+
+
+def _reddit_table(num_rows: int = 2) -> pa.Table:
+    """The exact schema reddit.py writes - contract must accept every column."""
+    from zeitgeist.reddit import COLUMNS
+
+    cols = {
+        "subreddit": ["worldnews"] * num_rows,
+        "post_id": [f"id{i}" for i in range(num_rows)],
+        "title": ["t"] * num_rows,
+        "selftext": [""] * num_rows,
+        "author": ["a"] * num_rows,
+        "created_utc": [datetime(2026, 8, 18, 1, 0)] * num_rows,
+        "score": [10, 20][:num_rows],
+        "num_comments": [1, 2][:num_rows],
+        "url": ["https://reddit.com/r/x"] * num_rows,
+        "ingested_at": [datetime(2026, 8, 18, 1, 1)] * num_rows,
+    }
+    assert list(cols) == list(COLUMNS)  # keep this fixture in sync with the ingester
+    return pa.table(cols)
+
+
+def test_reddit_writer_schema_matches_contract(tmp_path):
+    """Regression: reddit.py added score/num_comments/url but the bronze
+    contract never did, so enabling Reddit crashed at write time with
+    ContractError('unexpected columns'). The full ingester schema must pass
+    validation AND survive an actual LocalFSWriter.write."""
+    from zeitgeist.lake import LocalFSWriter
+
+    table = _reddit_table()
+    validate_bronze_table("reddit", table)  # must not raise
+    writer = LocalFSWriter(tmp_path)
+    result = writer.write("reddit", datetime(2026, 8, 18, 1, 0), table)
+    assert result.num_rows == 2
+
+
+def test_reddit_wrong_integer_type_detected():
+    table = _reddit_table().drop_columns("score")
+    table = table.append_column("score", pa.array(["x", "y"], type=pa.string()))
+    with pytest.raises(ContractError) as exc:
+        validate_bronze_table("reddit", table)
+    assert any("score" in p and "expected integer" in p for p in exc.value.problems)

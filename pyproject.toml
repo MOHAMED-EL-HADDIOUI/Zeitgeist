@@ -32,7 +32,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.6"]
+dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.11"]
 
 [project.scripts]
 zeitgeist = "zeitgeist.cli:main"
@@ -46,6 +46,19 @@ zeitgeist = ["py.typed"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+
+[tool.mypy]
+python_version = "3.12"
+files = ["src/zeitgeist", "functions", "quality"]
+# The package ships py.typed; third-party libs (requests, feedparser, pyarrow,
+# boto3, gx, praw) ship partial or no stubs - don't let their absence fail us.
+ignore_missing_imports = true
+# Baseline strictness: catch real type breaks without drowning in annotation
+# debt for untyped third-party call surfaces. Tighten incrementally.
+check_untyped_defs = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+no_implicit_optional = true
 
 [tool.ruff]
 line-length = 100

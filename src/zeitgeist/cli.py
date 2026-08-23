@@ -1,4 +1,4 @@
-"""Command-line entrypoint: zeitgeist {ingest,quality,dbt,test}.
+"""Command-line entrypoint: zeitgeist {ingest,freshness,dbt,quality,compact,pipeline,test}.
 
 Local-first: no `make` required on Windows; the Makefile wraps these same
 commands for CI (ubuntu runner).
@@ -7,8 +7,14 @@ commands for CI (ubuntu runner).
 from __future__ import annotations
 
 import argparse
+import contextlib
 import logging
+import os
+import subprocess
 import sys
+import time
+from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -26,8 +32,47 @@ def _setup_logging(verbose: bool) -> None:
     )
 
 
+# --- DuckDB single-writer lock ---------------------------------------------------
+#
+# dbt is the only writer of zeitgeist.duckdb, but nothing stopped two local
+# `dbt build`s from racing (the Airflow DAG guards this with max_active_runs=1;
+# the local CLI had no equivalent). A lock file next to the database makes the
+# convention machine-checked. Age-based stale detection covers crashed runs.
+
+DEFAULT_LOCK_STALE_MINUTES = 120
+
+
+@contextlib.contextmanager
+def duckdb_writer_lock(duckdb_path: Path) -> Iterator[Path]:
+    """Exclusive create-only lockfile; raises RuntimeError if another writer
+    appears active. Override staleness with ZEITGEIST_DBT_LOCK_STALE_MINUTES."""
+    duckdb_path.parent.mkdir(parents=True, exist_ok=True)
+    lock = duckdb_path.with_name(duckdb_path.name + ".lock")
+    stale_after = float(
+        os.environ.get("ZEITGEIST_DBT_LOCK_STALE_MINUTES", DEFAULT_LOCK_STALE_MINUTES)
+    )
+    if lock.exists():
+        age_min = (time.time() - lock.stat().st_mtime) / 60
+        if age_min > stale_after:
+            log.warning("removing stale dbt lock (%.0f min old): %s", age_min, lock)
+            lock.unlink()
+        else:
+            raise RuntimeError(
+                f"another dbt build appears to be writing {duckdb_path} "
+                f"(lock: {lock}, {age_min:.0f} min old). If you are sure no "
+                "build is running, delete the lock file."
+            )
+    fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(f"pid={os.getpid()} acquired={datetime.now(UTC).isoformat()}\n")
+    try:
+        yield lock
+    finally:
+        lock.unlink(missing_ok=True)
+
+
 def cmd_ingest(args) -> int:
-    from .checkpoint import CheckpointStore, GdeltCheckpoint, RssCheckpoint
+    from .checkpoint import CheckpointStore, GdeltCheckpoint, RedditCheckpoint, RssCheckpoint
     from .gdelt import run as run_gdelt
     from .lake import make_writer
     from .observability import default_metrics, start_run
@@ -69,7 +114,7 @@ def cmd_ingest(args) -> int:
             metrics.increment("ingest.failures")
             failures += 1
     try:
-        n = run_reddit(writer, RssCheckpoint(store), settings)  # gated off by default
+        n = run_reddit(writer, RedditCheckpoint(store), settings)  # gated off by default
         if n:
             metrics.increment("reddit.posts", n)
             log.info("Reddit: %d new posts", n)
@@ -85,8 +130,6 @@ def cmd_ingest(args) -> int:
 
 def cmd_quality(args) -> int:
     """Run the Great Expectations suite over silver parquet (local-only)."""
-    import sys
-
     from .config import REPO_ROOT
 
     settings = load_settings(Path(args.repo_root) if args.repo_root else None)
@@ -99,17 +142,13 @@ def cmd_quality(args) -> int:
     return run_quality_suites(settings)
 
 
-def cmd_dbt(args) -> int:
-    """dbt build against the duckdb target (local) - see dbt/profiles.yml."""
-    import subprocess
-
-    settings = load_settings(Path(args.repo_root) if args.repo_root else None)
-    # dbt-core has no __main__; invoke its click entrypoint in the same venv.
+def _run_dbt(settings, dbt_args: list[str]) -> int:
+    """Invoke dbt's click entrypoint in-process (dbt-core has no __main__)."""
     cmd = [
         sys.executable,
         "-c",
         "import sys; from dbt.cli.main import cli; sys.argv = ['dbt'] + sys.argv[1:]; cli()",
-        "build",
+        *dbt_args,
         "--profiles-dir",
         str(settings.dbt_dir),
         "--project-dir",
@@ -117,12 +156,27 @@ def cmd_dbt(args) -> int:
         "--target",
         "duckdb",
     ]
-    log.info("running dbt build (profiles-dir=%s)", settings.dbt_dir)
     return subprocess.call(cmd)
 
 
+def cmd_dbt(args) -> int:
+    """dbt build against the duckdb target (local) - see dbt/profiles.yml."""
+    settings = load_settings(Path(args.repo_root) if args.repo_root else None)
+    with duckdb_writer_lock(settings.duckdb_path):
+        log.info("running dbt build (profiles-dir=%s)", settings.dbt_dir)
+        return _run_dbt(settings, ["build"])
+
+
+def cmd_freshness(args) -> int:
+    """dbt source freshness: non-zero when a bronze source breaches error_after."""
+    settings = load_settings(Path(args.repo_root) if args.repo_root else None)
+    log.info("checking source freshness (profiles-dir=%s)", settings.dbt_dir)
+    # Read-only over the bronze parquet globs - no writer lock needed.
+    return _run_dbt(settings, ["source", "freshness"])
+
+
 def cmd_pipeline(args) -> int:
-    """End-to-end run: ingest -> dbt build -> quality gate.
+    """End-to-end run: ingest -> source freshness -> dbt build -> quality gate.
 
     Each stage reuses the single command, so `pipeline` is a convenience over the
     same primitive that a Step Functions / EventBridge schedule will call in the cloud.
@@ -133,6 +187,7 @@ def cmd_pipeline(args) -> int:
     run_id = start_run(settings.environment)
     stages = [
         ("ingest", cmd_ingest),
+        ("freshness", cmd_freshness),
         ("dbt", cmd_dbt),
         ("quality", cmd_quality),
     ]
@@ -146,9 +201,27 @@ def cmd_pipeline(args) -> int:
 
 
 def cmd_test(args) -> int:
-    import subprocess
-
     return subprocess.call([sys.executable, "-m", "pytest", *args.pytest_args])
+
+
+def cmd_compact(args) -> int:
+    """Coalesce small bronze parquet files (one per 15-min batch) per partition.
+
+    Maintenance, not part of the pipeline: run after heavy ingest days or on a
+    daily schedule. Read for dbt (parquet globs), invisible to silver dedupe.
+    """
+    from .lake import compact_bronze
+    from .objectstore import make_store
+
+    settings = load_settings(Path(args.repo_root) if args.repo_root else None)
+    store = make_store(settings)
+    results = compact_bronze(store)
+    merged = [r for r in results if r.files_after < r.files_before]
+    log.info(
+        "compaction: %d partitions scanned, %d merged (%d files removed)",
+        len(results), len(merged), sum(r.files_before - r.files_after for r in merged),
+    )
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -161,7 +234,9 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("ingest", help="run enabled ingesters once")
     sub.add_parser("quality", help="run Great Expectations suites")
     sub.add_parser("dbt", help="dbt build on the duckdb target")
-    sub.add_parser("pipeline", help="ingest -> dbt build -> quality in one command")
+    sub.add_parser("freshness", help="dbt source freshness over bronze")
+    sub.add_parser("compact", help="merge small bronze parquet files per partition hour")
+    sub.add_parser("pipeline", help="ingest -> freshness -> dbt build -> quality in one command")
     p_test = sub.add_parser("test", help="pytest wrapper")
     p_test.add_argument("pytest_args", nargs="*")
 
@@ -171,6 +246,8 @@ def main(argv: list[str] | None = None) -> int:
         "ingest": cmd_ingest,
         "quality": cmd_quality,
         "dbt": cmd_dbt,
+        "freshness": cmd_freshness,
+        "compact": cmd_compact,
         "pipeline": cmd_pipeline,
         "test": cmd_test,
     }

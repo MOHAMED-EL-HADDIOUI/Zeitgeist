@@ -6,10 +6,15 @@ endpoints stopped working in May 2026 - so there is no anonymous fallback.
 
 Enable once the OAuth app is approved and REDDIT_CLIENT_ID / REDDIT_CLIENT_SECRET /
 REDDIT_USER_AGENT are set in .env.
+
+Author handles are pseudonymized at ingest (sha256[:16]) by default - see
+docs/adr/0002-social-data-governance.md. Set
+ZEITGEIST_REDDIT_PSEUDONYMIZE_AUTHORS=false only for throwaway debugging.
 """
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 from datetime import UTC, datetime
@@ -51,14 +56,20 @@ def _reddit_client():
     )
 
 
+def pseudonymize(handle: str) -> str:
+    """Stable non-reversible stand-in for a reddit username (ADR-0002)."""
+    return hashlib.sha256(handle.encode("utf-8")).hexdigest()[:16]
+
+
 def run(writer: LakeWriter, checkpoint, settings, session=None) -> int:
-    """Pull new posts from configured subreddits; link-hash dedupe via rss-style store."""
+    """Pull new posts from configured subreddits; link-hash dedupe via own store."""
     if not settings.sources.reddit_enabled:
         log.info("Reddit disabled in settings - skipping")
         return 0
 
     reddit = _reddit_client()
     limit = settings.sources.reddit_limit_per_subreddit
+    pseudonymize_authors = getattr(settings.sources, "reddit_pseudonymize_authors", True)
     seen = checkpoint.seen()
     now = datetime.now(UTC).replace(tzinfo=None)
 
@@ -69,13 +80,14 @@ def run(writer: LakeWriter, checkpoint, settings, session=None) -> int:
             h = checkpoint.link_hash(f"reddit.com{post.permalink}")
             if h in seen:
                 continue
+            author = str(post.author) if post.author else ""
             rows.append(
                 {
                     "subreddit": str(subreddit_name),
                     "post_id": post.id,
                     "title": post.title,
                     "selftext": post.selftext or "",
-                    "author": str(post.author) if post.author else "",
+                    "author": pseudonymize(author) if (author and pseudonymize_authors) else author,
                     "created_utc": datetime.fromtimestamp(post.created_utc, tz=UTC),
                     "score": post.score,
                     "num_comments": post.num_comments,

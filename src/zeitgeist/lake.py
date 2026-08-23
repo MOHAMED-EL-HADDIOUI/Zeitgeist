@@ -6,11 +6,17 @@ cloud phase, by design.
 
 Partition layout: {layer}/{table}/date=YYYY-MM-DD/hour=HH/part-*.parquet
 All timestamps written UTC-naive (Athena/Iceberg have no timestamptz).
+
+Compaction (compact_bronze): ingest lands one small file per source per 15-min
+grid tick; compaction merges each partition hour into a single parquet. It
+writes the merged file FIRST and only then deletes the originals, so a crash
+mid-compaction leaves duplicates (harmless, re-compactable) - never missing data.
 """
 
 from __future__ import annotations
 
 import io
+import logging
 import uuid
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
@@ -21,7 +27,9 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from .contracts import validate_bronze_table
-from .objectstore import LocalObjectStore, S3ObjectStore
+from .objectstore import LocalObjectStore, ObjectStore, S3ObjectStore
+
+log = logging.getLogger(__name__)
 
 
 def latest_hour_on_grid(now: datetime | None = None) -> datetime:
@@ -111,3 +119,69 @@ def make_writer(settings) -> LakeWriter:
             region=aws.region,
         )
     return LocalFSWriter(settings.lake_dir, layer="bronze")
+
+
+# --- compaction ------------------------------------------------------------------
+
+BRONZE_TABLES = ("gdelt_events", "gkg", "rss", "reddit")
+
+
+@dataclass(frozen=True)
+class CompactionResult:
+    table: str
+    partition: str  # hive prefix, e.g. gdelt_events/date=2026-08-18/hour=00
+    files_before: int
+    files_after: int
+    rows: int  # -1 when no merge was needed
+
+
+def _partition_of(key: str, layer: str, table: str) -> str | None:
+    """The date=/hour= partition prefix of a parquet key under {layer}/{table}/."""
+    head = f"{layer}/{table}/"
+    if not key.startswith(head) or not key.endswith(".parquet"):
+        return None
+    rest = key[len(head):]
+    if "/part-" not in rest:
+        return None
+    return head + rest.rsplit("/part-", 1)[0]
+
+
+def compact_partition(store: ObjectStore, partition_prefix: str) -> CompactionResult:
+    """Merge every parquet in one partition hour into a single file.
+
+    Write-then-delete ordering guarantees the merged copy exists before any
+    original is removed; an interrupted run leaves duplicate rows that the
+    next pass folds in (bronze is append-only and silver dedupes).
+    """
+    keys = [k for k in store.list(partition_prefix) if k.endswith(".parquet")]
+    _layer, table = partition_prefix.split("/", 1)
+    if len(keys) <= 1:
+        return CompactionResult(table, partition_prefix, len(keys), len(keys), -1)
+
+    merged = pa.concat_tables([pq.read_table(io.BytesIO(store.get(k))) for k in keys])
+    buf = io.BytesIO()
+    pq.write_table(merged, buf, compression="zstd")
+    new_key = f"{partition_prefix}/part-{uuid.uuid4().hex[:12]}.parquet"
+    store.put(new_key, buf.getvalue())
+
+    for old_key in keys:
+        store.delete(old_key)
+
+    log.info(
+        "compacted %s: %d files -> 1 (%d rows)", partition_prefix, len(keys), merged.num_rows
+    )
+    return CompactionResult(table, partition_prefix, len(keys), 1, merged.num_rows)
+
+
+def compact_bronze(store: ObjectStore, tables: tuple[str, ...] = BRONZE_TABLES) -> list[CompactionResult]:
+    """Compact every multi-file partition across the bronze tables."""
+    results = []
+    for table in tables:
+        prefixes = {
+            p
+            for key in store.list(f"bronze/{table}/")
+            if (p := _partition_of(key, "bronze", table)) is not None
+        }
+        for prefix in sorted(prefixes):
+            results.append(compact_partition(store, prefix))
+    return results

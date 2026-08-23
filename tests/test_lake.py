@@ -1,13 +1,22 @@
-"""Lake writer: hive partition layout, zero-row no-op, backend factory."""
+"""Lake writer: hive partition layout, zero-row no-op, backend factory, compaction."""
 
 from __future__ import annotations
 
+import uuid
 from datetime import datetime
 
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from zeitgeist.lake import LocalFSWriter, hive_path, latest_hour_on_grid, make_writer
+from zeitgeist.lake import (
+    LocalFSWriter,
+    compact_bronze,
+    compact_partition,
+    hive_path,
+    latest_hour_on_grid,
+    make_writer,
+)
+from zeitgeist.objectstore import LocalObjectStore
 
 
 def _table() -> pa.Table:
@@ -57,3 +66,58 @@ def test_make_writer_defaults_to_local(tmp_path, monkeypatch):
     assert isinstance(writer, LocalFSWriter)
     assert writer.root == tmp_path
     assert writer.layer == "bronze"
+
+
+# --- compaction ------------------------------------------------------------------
+
+
+def _put_part(store: LocalObjectStore, prefix: str, values: list[str]) -> None:
+    """Place one parquet part directly, mimicking an ingester landing without
+    going through LakeWriter.write (which would enforce the bronze contract)."""
+    buf = pa.BufferOutputStream()
+    pq.write_table(pa.table({"a": values}), buf)
+    store.put(f"{prefix}/part-{uuid.uuid4().hex[:12]}.parquet", buf.getvalue().to_pybytes())
+
+
+def _two_parts_same_hour(store) -> str:
+    prefix = "bronze/gdelt_events/date=2026-08-18/hour=01"
+    _put_part(store, prefix, ["r1"])
+    _put_part(store, prefix, ["r2"])
+    return prefix
+
+
+def test_compact_partition_merges_files_and_preserves_rows(tmp_path):
+    store = LocalObjectStore(tmp_path)
+    prefix = _two_parts_same_hour(store)
+
+    result = compact_partition(store, prefix)
+    assert (result.files_before, result.files_after, result.rows) == (2, 1, 2)
+
+    parts = list((tmp_path / prefix).glob("part-*.parquet"))
+    assert len(parts) == 1
+    assert pq.ParquetFile(parts[0]).read().column("a").to_pylist() == ["r1", "r2"]
+
+
+def test_compact_partition_is_idempotent(tmp_path):
+    store = LocalObjectStore(tmp_path)
+    prefix = _two_parts_same_hour(store)
+
+    compact_partition(store, prefix)
+    again = compact_partition(store, prefix)
+    assert (again.files_before, again.files_after) == (1, 1)  # no-op on single file
+    assert again.rows == -1
+
+
+def test_compact_bronze_scans_known_tables_only(tmp_path):
+    store = LocalObjectStore(tmp_path)
+    prefix = _two_parts_same_hour(store)
+    # non-bronze-table dirs and stray non-parquet keys must be ignored
+    LocalFSWriter(tmp_path).write("unknown", datetime(2026, 8, 18, 1, 0), pa.table({"b": ["z"]}))
+    store.put("bronze/rss/date=2026-08-18/hour=01/junk.txt", b"x")
+
+    results = compact_bronze(store)
+    merged = [r for r in results if r.files_after < r.files_before]
+    assert [r.partition for r in merged] == [prefix]
+
+    parts = list((tmp_path / prefix).glob("part-*.parquet"))
+    assert pq.ParquetFile(parts[0]).read().num_rows == 2

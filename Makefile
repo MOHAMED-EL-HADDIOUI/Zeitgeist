@@ -8,7 +8,7 @@ VENV ?= .venv
 BIN := $(VENV)/bin
 ZEITGEIST := $(BIN)/zeitgeist
 
-.PHONY: install lint ingest quality dbt test dashboard lambda-package clean
+.PHONY: install lint typecheck ingest quality dbt test dashboard lambda-package clean
 
 install:
 	python3 -m venv $(VENV)
@@ -16,6 +16,9 @@ install:
 
 lint:
 	$(BIN)/ruff check src functions
+
+typecheck:
+	$(BIN)/mypy
 
 ingest:
 	$(ZEITGEIST) ingest

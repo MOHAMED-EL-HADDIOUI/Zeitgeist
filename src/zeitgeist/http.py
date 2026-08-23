@@ -85,19 +85,24 @@ class RetryPolicy:
         )
 
 
-def _wait_with_jitter(jitter: bool, multiplier: float = 1, min: float = 0, max: float = 20.0) -> Callable[..., float]:
+def _wait_with_jitter(
+    jitter: bool,
+    multiplier: float = 1,
+    backoff_min: float = 0,
+    backoff_max: float = 20.0,
+) -> Callable[..., float]:
     """tenacity wait strategy: exponential backoff + optional jitter.
 
     Jitter is uniform in [delay/2, delay]; with jitter=False the raw exponential
-    backoff is returned. `max` continues to cap the result in both modes.
+    backoff is returned. `backoff_max` caps the result in both modes.
     """
-    base = wait_exponential(multiplier=multiplier, min=min, max=max)
+    base = wait_exponential(multiplier=multiplier, min=backoff_min, max=backoff_max)
 
     def _wait(retry_state: Any) -> float:
         delay = base(retry_state)
         if jitter:
             jittered = delay * (0.5 + random.random() * 0.5)
-            return min(jittered, max)
+            return min(jittered, backoff_max)
         return delay
 
     return _wait
@@ -119,7 +124,12 @@ def fetch_bytes(session, url, *, timeout=None, settings=None) -> bytes:
     @retry(
         retry=retry_if_exception(_is_transient),
         stop=stop_after_attempt(policy.retries),
-        wait=_wait_with_jitter(jitter=policy.jitter, multiplier=1, min=policy.backoff_min, max=policy.backoff_max),
+        wait=_wait_with_jitter(
+            jitter=policy.jitter,
+            multiplier=1,
+            backoff_min=policy.backoff_min,
+            backoff_max=policy.backoff_max,
+        ),
         reraise=True,
     )
     def _fetch(sess, u, t) -> bytes:

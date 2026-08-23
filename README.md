@@ -7,6 +7,7 @@ quality, and a Streamlit dashboard reads the gold layer.
 
 - Full architecture spec: `project.txt`
 - Dev context: `CLAUDE.md`
+- Design decisions (story matching, data governance): `docs/adr/`
 
 ## Local setup (Windows / PowerShell)
 
@@ -30,10 +31,17 @@ Copy-Item .env.example .env   # then edit as needed
 ```powershell
 $vg = "C:\Users\asus\.venvs\zeitgeist\Scripts"
 
-& "$vg\zeitgeist.exe" ingest    # GDELT (15-min grid) + RSS -> bronze parquet
-& "$vg\zeitgeist.exe" dbt       # dbt build -> silver + gold (DuckDB)
-& "$vg\zeitgeist.exe" quality   # Great Expectations gate on silver
-& "$vg\zeitgeist.exe" test      # pytest
+& "$vg\zeitgeist.exe" ingest     # GDELT (15-min grid, capped catch-up) + RSS -> bronze parquet
+& "$vg\zeitgeist.exe" freshness  # dbt source freshness gate over bronze
+& "$vg\zeitgeist.exe" dbt        # dbt build -> silver + gold (DuckDB)
+& "$vg\zeitgeist.exe" quality    # Great Expectations gate on silver
+& "$vg\zeitgeist.exe" test       # pytest
+
+# or all of it in order:
+& "$vg\zeitgeist.exe" pipeline   # ingest -> freshness -> dbt -> quality
+
+# maintenance: merge the many small 15-min parquet files per partition hour
+& "$vg\zeitgeist.exe" compact
 
 & "$vg\streamlit.exe" run dashboard/app.py   # gold dashboard
 ```

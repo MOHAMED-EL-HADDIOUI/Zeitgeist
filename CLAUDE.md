@@ -34,8 +34,10 @@ All run with the venv at `C:\Users\asus\.venvs\zeitgeist` (PowerShell):
 & "C:\Users\asus\.venvs\zeitgeist\Scripts\zeitgeist.exe" ingest   # GDELT+RSS -> bronze parquet
 & "C:\Users\asus\.venvs\zeitgeist\Scripts\zeitgeist.exe" dbt      # dbt build (duckdb target)
 & "C:\Users\asus\.venvs\zeitgeist\Scripts\zeitgeist.exe" quality  # Great Expectations on silver
+& "C:\Users\asus\.venvs\zeitgeist\Scripts\zeitgeist.exe" freshness # dbt source freshness over bronze
 & "C:\Users\asus\.venvs\zeitgeist\Scripts\zeitgeist.exe" test     # pytest
-& "C:\Users\asus\.venvs\zeitgeist\Scripts\zeitgeist.exe" pipeline # ingest + dbt + quality in order
+& "C:\Users\asus\.venvs\zeitgeist\Scripts\zeitgeist.exe" pipeline # ingest + freshness + dbt + quality in order
+& "C:\Users\asus\.venvs\zeitgeist\Scripts\zeitgeist.exe" compact # merge small bronze parquets (maintenance)
 & "C:\Users\asus\.venvs\zeitgeist\Scripts\streamlit.exe" run dashboard/app.py
 ```
 

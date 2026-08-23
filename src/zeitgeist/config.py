@@ -62,11 +62,13 @@ class AwsSettings:
 class SourceSettings:
     gdelt_enabled: bool = True
     gdelt_initial_backfill_batches: int = 8
+    gdelt_max_batches_per_run: int = 32
     gdelt_base_url: str = GDELT_BASE_URL
     rss_enabled: bool = True
     reddit_enabled: bool = False
     reddit_subreddits: tuple[str, ...] = ()
     reddit_limit_per_subreddit: int = 50
+    reddit_pseudonymize_authors: bool = True
 
 
 @dataclass(frozen=True)
@@ -127,6 +129,8 @@ def _validate(settings: Settings) -> None:
         errors.append(f"lake_backend: {settings.lake_backend!r} not in ('local', 's3')")
     if settings.sources.gdelt_initial_backfill_batches < 0:
         errors.append("sources.gdelt.initial_backfill_batches must be >= 0")
+    if settings.sources.gdelt_max_batches_per_run < 0:
+        errors.append("sources.gdelt.max_batches_per_run must be >= 0 (0 = unlimited)")
     if settings.sources.reddit_limit_per_subreddit < 0:
         errors.append("sources.reddit.limit_per_subreddit must be >= 0")
     if settings.http.timeout <= 0:
@@ -176,12 +180,21 @@ def load_settings(repo_root: Path | None = None) -> Settings:
             _env("ZEITGEIST_GDELT_INITIAL_BACKFILL_BATCHES") or gdelt.get("initial_backfill_batches", 8),
             "gdelt.initial_backfill_batches", errs,
         ),
+        gdelt_max_batches_per_run=_as_int(
+            _env("ZEITGEIST_GDELT_MAX_BATCHES_PER_RUN") or gdelt.get("max_batches_per_run", 32),
+            "gdelt.max_batches_per_run", errs,
+        ),
         gdelt_base_url=_env("ZEITGEIST_GDELT_BASE_URL") or gdelt.get("base_url", GDELT_BASE_URL),
         rss_enabled=_as_bool(_env("ZEITGEIST_RSS_ENABLED", str(rss.get("enabled", True)))),
         reddit_enabled=_as_bool(_env("ZEITGEIST_REDDIT_ENABLED", str(reddit.get("enabled", False)))),
         reddit_subreddits=tuple(reddit.get("subreddits", ())),
         reddit_limit_per_subreddit=_as_int(
             reddit.get("limit_per_subreddit", 50), "reddit.limit_per_subreddit", errs,
+        ),
+        # Pseudonymize handles at ingest (sha256 prefix) per docs/adr/0002;
+        # raw handles are never landed unless this is explicitly disabled.
+        reddit_pseudonymize_authors=_as_bool(
+            _env("ZEITGEIST_REDDIT_PSEUDONYMIZE_AUTHORS", str(reddit.get("pseudonymize_authors", True)))
         ),
     )
 

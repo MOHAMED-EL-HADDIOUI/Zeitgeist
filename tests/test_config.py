@@ -68,6 +68,35 @@ def test_backfill_batch_count_via_env(monkeypatch, tmp_path):
     assert s.sources.gdelt_initial_backfill_batches == 3
 
 
+def test_max_batches_per_run_default_env_and_yaml(monkeypatch, tmp_path):
+    assert load_settings(tmp_path).sources.gdelt_max_batches_per_run == 32
+    s = _load(
+        monkeypatch,
+        tmp_path,
+        env={"ZEITGEIST_GDELT_MAX_BATCHES_PER_RUN": "5"},
+    )
+    assert s.sources.gdelt_max_batches_per_run == 5
+    monkeypatch.delenv("ZEITGEIST_GDELT_MAX_BATCHES_PER_RUN")  # env beats yaml
+    s = _load(monkeypatch, tmp_path, yaml_text="sources:\n  gdelt:\n    max_batches_per_run: 7\n")
+    assert s.sources.gdelt_max_batches_per_run == 7
+
+
+def test_negative_max_batches_rejected(monkeypatch, tmp_path):
+    with pytest.raises(ConfigError):
+        _load(monkeypatch, tmp_path, env={"ZEITGEIST_GDELT_MAX_BATCHES_PER_RUN": "-1"})
+
+
+def test_reddit_pseudonymize_default_true_env_override(monkeypatch, tmp_path):
+    # ADR-0002: handles are pseudonymized at ingest unless explicitly disabled.
+    assert load_settings(tmp_path).sources.reddit_pseudonymize_authors is True
+    s = _load(
+        monkeypatch,
+        tmp_path,
+        env={"ZEITGEIST_REDDIT_PSEUDONYMIZE_AUTHORS": "false"},
+    )
+    assert s.sources.reddit_pseudonymize_authors is False
+
+
 def test_bad_environment_rejected(monkeypatch, tmp_path):
     with pytest.raises(ConfigError) as ei:
         _load(monkeypatch, tmp_path, env={"ZEITGEIST_ENVIRONMENT": "staging"})
