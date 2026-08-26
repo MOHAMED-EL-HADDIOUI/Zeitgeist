@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 
 from zeitgeist import cli
@@ -58,3 +59,27 @@ def test_pipeline_runs_all_stages_on_success(tmp_path, monkeypatch):
 
     assert cli.cmd_pipeline(args) == 0
     assert calls == ["ingest", "freshness", "dbt", "quality"]
+
+
+def test_run_dbt_injects_resolved_paths_into_subprocess_env(monkeypatch):
+    """Regression: dbt/profiles.yml and dbt/models/sources.yml resolve their
+    paths via env_var() fallbacks that must never be silently reached when the
+    zeitgeist CLI runs - otherwise dbt can disagree with `settings` (and the
+    duckdb writer lock) about which files it is touching. `_run_dbt` must pass
+    the settings-resolved paths explicitly, every time."""
+    captured = {}
+
+    def fake_call(cmd, env=None):
+        captured["env"] = env
+        return 0
+
+    monkeypatch.setattr(cli.subprocess, "call", fake_call)
+    settings = SimpleNamespace(
+        dbt_dir=Path("/repo/dbt"),
+        duckdb_path=Path("/data/dbt/zeitgeist.duckdb"),
+        lake_dir=Path("/data/lake"),
+    )
+
+    assert cli._run_dbt(settings, ["build"]) == 0
+    assert captured["env"]["ZEITGEIST_DUCKDB_PATH"] == str(settings.duckdb_path)
+    assert captured["env"]["ZEITGEIST_LAKE_DIR"] == str(settings.lake_dir)

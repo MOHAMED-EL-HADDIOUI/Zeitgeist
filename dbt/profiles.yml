@@ -11,7 +11,11 @@ zeitgeist:
   outputs:
     duckdb:
       type: duckdb
-      path: "{{ env_var('ZEITGEIST_DUCKDB_PATH', 'C:/Users/asus/zeitgeist-data/dbt/zeitgeist.duckdb') }}"
+      # Fallback only applies to a bare `dbt` invocation outside the zeitgeist
+      # CLI (which always injects the real ZEITGEIST_DUCKDB_PATH - see cli.py's
+      # _run_dbt); kept generic/repo-relative so it never masks a missing env
+      # var with a path that only exists on one developer's machine.
+      path: "{{ env_var('ZEITGEIST_DUCKDB_PATH', './.zeitgeist-data/dbt/zeitgeist.duckdb') }}"
       schema: main
       threads: 4
     athena:

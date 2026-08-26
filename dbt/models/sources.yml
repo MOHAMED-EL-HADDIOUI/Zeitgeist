@@ -17,7 +17,11 @@ sources:
       - name: gdelt_events
         description: GDELT 2.0 export.CSV batches, all 61 columns as strings + batch_ts/ingested_at.
         config:
-          external_location: "{% if target.type == 'duckdb' %}{{ env_var('ZEITGEIST_LAKE_DIR', 'C:/Users/asus/zeitgeist-data/lake') }}/bronze/gdelt_events/**/*.parquet{% endif %}"
+          # Fallback is generic/repo-relative on purpose: `zeitgeist dbt`/`zeitgeist
+          # freshness` always inject the real ZEITGEIST_LAKE_DIR (see cli.py's
+          # _run_dbt), so this only matters for a bare `dbt` invocation and must
+          # never encode one developer's machine path.
+          external_location: "{% if target.type == 'duckdb' %}{{ env_var('ZEITGEIST_LAKE_DIR', './.zeitgeist-data/lake') }}/bronze/gdelt_events/**/*.parquet{% endif %}"
         loaded_at_field: ingested_at
         freshness:
           warn_after: {count: 2, period: hour}
@@ -29,7 +33,7 @@ sources:
       - name: gdelt_gkg
         description: GDELT 2.0 GKG batches landed raw (27 top-level columns, parsing deferred).
         config:
-          external_location: "{% if target.type == 'duckdb' %}{{ env_var('ZEITGEIST_LAKE_DIR', 'C:/Users/asus/zeitgeist-data/lake') }}/bronze/gkg/**/*.parquet{% endif %}"
+          external_location: "{% if target.type == 'duckdb' %}{{ env_var('ZEITGEIST_LAKE_DIR', './.zeitgeist-data/lake') }}/bronze/gkg/**/*.parquet{% endif %}"
         loaded_at_field: ingested_at
         freshness:
           warn_after: {count: 2, period: hour}
@@ -38,7 +42,7 @@ sources:
       - name: rss_articles
         description: Public RSS articles, UTC-normalized, link-hash deduped across runs.
         config:
-          external_location: "{% if target.type == 'duckdb' %}{{ env_var('ZEITGEIST_LAKE_DIR', 'C:/Users/asus/zeitgeist-data/lake') }}/bronze/rss/**/*.parquet{% endif %}"
+          external_location: "{% if target.type == 'duckdb' %}{{ env_var('ZEITGEIST_LAKE_DIR', './.zeitgeist-data/lake') }}/bronze/rss/**/*.parquet{% endif %}"
         loaded_at_field: ingested_at
         freshness:
           warn_after: {count: 6, period: hour}

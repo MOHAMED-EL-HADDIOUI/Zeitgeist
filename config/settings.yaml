@@ -1,7 +1,7 @@
 # Zeitgeist pipeline settings.
-# data_dir can be overridden with the ZEITGEIST_DATA_DIR env var (see .env.example).
-
-data_dir: C:/Users/asus/zeitgeist-data
+# data_dir defaults to the portable ~/zeitgeist-data (see config.py); override
+# per-machine with the ZEITGEIST_DATA_DIR env var (see .env.example) rather
+# than hardcoding a path here, so this file stays identical across machines.
 
 sources:
   gdelt:

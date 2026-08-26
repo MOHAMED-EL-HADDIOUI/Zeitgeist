@@ -95,7 +95,9 @@ def test_compact_partition_merges_files_and_preserves_rows(tmp_path):
 
     parts = list((tmp_path / prefix).glob("part-*.parquet"))
     assert len(parts) == 1
-    assert pq.ParquetFile(parts[0]).read().column("a").to_pylist() == ["r1", "r2"]
+    # Merge order follows store.list()'s sort of randomly-named part files, not
+    # insertion order, so only row preservation (not order) is guaranteed here.
+    assert sorted(pq.ParquetFile(parts[0]).read().column("a").to_pylist()) == ["r1", "r2"]
 
 
 def test_compact_partition_is_idempotent(tmp_path):

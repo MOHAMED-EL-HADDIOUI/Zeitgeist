@@ -48,6 +48,17 @@ def test_reject_path_traversal(tmp_path):
         store.put("../escape.parquet", b"x")
 
 
+def test_reject_windows_drive_absolute_key(tmp_path):
+    """Regression: pathlib's `root / key` silently discards `root` when `key`
+    is itself drive-absolute on Windows (e.g. "C:/evil.txt"), so the leading
+    "/"/"\\" check alone does not sandbox writes on that platform."""
+    store = LocalObjectStore(tmp_path)
+    with pytest.raises(StoreError, match="unsafe"):
+        store.put("C:/Windows/evil.txt", b"x")
+    with pytest.raises(StoreError, match="unsafe"):
+        store.put("z:\\evil.txt", b"x")
+
+
 def test_make_store_defaults_to_local(tmp_path):
     from types import SimpleNamespace
 

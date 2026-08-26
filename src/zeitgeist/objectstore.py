@@ -14,9 +14,17 @@ Safety invariants (both backends):
 from __future__ import annotations
 
 import os
+import re
 import uuid
 from abc import ABC, abstractmethod
 from pathlib import Path
+
+# Matches a Windows drive-absolute path (e.g. "C:/foo", "c:\\foo"). Needed
+# because pathlib silently DISCARDS the left operand of `root / key` when
+# `key` is itself absolute (drive-rooted) on Windows - the leading "/"/"\\"
+# check below does not catch this form, so without this check a key like
+# "C:/Windows/evil.txt" would resolve outside `root` entirely.
+_WINDOWS_DRIVE_RE = re.compile(r"^[a-zA-Z]:")
 
 
 class StoreError(Exception):
@@ -48,8 +56,13 @@ class ObjectStore(ABC):
     def _validate_key(key: str) -> None:
         if not key:
             raise StoreError("empty object key")
-        # Reject traversal + absolute paths; allow a single leading segment only.
-        if key.startswith(("/", "\\")) or ".." in Path(key).parts:
+        # Reject traversal + absolute paths (POSIX and Windows drive-absolute);
+        # allow a single leading segment only.
+        if (
+            key.startswith(("/", "\\"))
+            or _WINDOWS_DRIVE_RE.match(key)
+            or ".." in Path(key).parts
+        ):
             raise StoreError(f"unsafe object key: {key!r}")
 
 

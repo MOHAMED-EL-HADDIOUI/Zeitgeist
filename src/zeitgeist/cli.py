@@ -143,7 +143,16 @@ def cmd_quality(args) -> int:
 
 
 def _run_dbt(settings, dbt_args: list[str]) -> int:
-    """Invoke dbt's click entrypoint in-process (dbt-core has no __main__)."""
+    """Invoke dbt's click entrypoint in-process (dbt-core has no __main__).
+
+    dbt/profiles.yml and dbt/models/sources.yml resolve their paths via
+    `env_var('ZEITGEIST_DUCKDB_PATH'/'ZEITGEIST_LAKE_DIR', <fallback>)`. Those
+    fallbacks only exist for someone invoking `dbt` directly outside this CLI;
+    when run through `zeitgeist dbt`/`zeitgeist freshness`, the subprocess env
+    is always given the *same* paths `settings` already resolved (env > yaml >
+    default - see config.py), so dbt can never silently disagree with the
+    writer lock or the rest of the pipeline about which files it is touching.
+    """
     cmd = [
         sys.executable,
         "-c",
@@ -156,7 +165,12 @@ def _run_dbt(settings, dbt_args: list[str]) -> int:
         "--target",
         "duckdb",
     ]
-    return subprocess.call(cmd)
+    env = {
+        **os.environ,
+        "ZEITGEIST_DUCKDB_PATH": str(settings.duckdb_path),
+        "ZEITGEIST_LAKE_DIR": str(settings.lake_dir),
+    }
+    return subprocess.call(cmd, env=env)
 
 
 def cmd_dbt(args) -> int:
