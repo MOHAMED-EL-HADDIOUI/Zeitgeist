@@ -1,0 +1,74 @@
+<svg width="900" height="260" viewBox="0 0 900 260" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc">
+  <title id="title">Zeitgeist — Trend Intelligence</title>
+  <desc id="desc">Wordmark with signal globe icon for Zeitgeist platform</desc>
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0B1220"/>
+      <stop offset="100%" stop-color="#0F1E3A"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#22D3EE"/>
+      <stop offset="50%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#818CF8"/>
+    </linearGradient>
+    <linearGradient id="accentSoft" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#22D3EE" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#818CF8" stop-opacity="0.95"/>
+    </linearGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="18" result="blur"/>
+      <feColorMatrix type="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 0.35 0"/>
+    </filter>
+  </defs>
+
+  <!-- Card -->
+  <rect x="10" y="10" width="880" height="240" rx="28" fill="url(#bg)" stroke="rgba(255,255,255,0.08)" stroke-width="1.2"/>
+  <!-- subtle grid -->
+  <g opacity="0.06" stroke="white" stroke-width="0.7">
+    <path d="M 40 40 H 860 M 40 80 H 860 M 40 120 H 860 M 40 160 H 860 M 40 200 H 860"/>
+    <path d="M 80 18 V 242 M 200 18 V 242 M 320 18 V 242 M 460 18 V 242 M 600 18 V 242 M 740 18 V 242"/>
+  </g>
+
+  <!-- Icon: signal globe -->
+  <g transform="translate(72,130)">
+    <!-- glow -->
+    <circle r="62" fill="url(#accent)" opacity="0.18" filter="url(#glow)"/>
+    <circle r="52" fill="none" stroke="url(#accent)" stroke-width="1.4" opacity="0.9"/>
+    <circle r="40" fill="none" stroke="white" stroke-width="1" opacity="0.14"/>
+    <circle r="28" fill="none" stroke="white" stroke-width="1" opacity="0.09"/>
+    <!-- globe lines -->
+    <ellipse cx="0" cy="0" rx="22" ry="40" fill="none" stroke="white" stroke-width="1.2" opacity="0.85"/>
+    <ellipse cx="0" cy="0" rx="40" ry="22" fill="none" stroke="white" stroke-width="1.2" opacity="0.85"/>
+    <ellipse cx="0" cy="0" rx="40" ry="22" fill="none" stroke="white" stroke-width="0.7" opacity="0.18" transform="rotate(-18)"/>
+    <path d="M -40 0 H 40 M 0 -40 V 40" stroke="white" stroke-width="1" opacity="0.35"/>
+    <!-- signal arcs -->
+    <path d="M 18 -18 A 38 38 0 0 1 36 6" fill="none" stroke="url(#accent)" stroke-width="2.8" stroke-linecap="round" opacity="0.95"/>
+    <path d="M 24 -28 A 52 52 0 0 1 50 8" fill="none" stroke="url(#accent)" stroke-width="2" stroke-linecap="round" opacity="0.55"/>
+    <circle cx="0" cy="0" r="4.2" fill="white"/>
+    <circle cx="0" cy="0" r="4.2" fill="url(#accentSoft)" opacity="0.9"/>
+  </g>
+
+  <!-- Wordmark -->
+  <g font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif">
+    <text x="158" y="108" font-size="54" font-weight="800" letter-spacing="-1.8" fill="white">ZEITGEIST</text>
+    <text x="158" y="142" font-size="15.5" font-weight="600" letter-spacing="4.8" fill="#94A3B8">TREND INTELLIGENCE</text>
+    <text x="158" y="170" font-size="13.2" font-weight="400" letter-spacing="0.15" fill="#CBD5E1">News × Social · Narrative-Lag · Real-time Lakehouse</text>
+    <!-- underline accent -->
+    <rect x="158" y="182" width="420" height="3" rx="1.5" fill="url(#accent)" opacity="0.9"/>
+  </g>
+
+  <!-- Right badge: Phase -->
+  <g transform="translate(680,42)">
+    <rect x="0" y="0" width="158" height="34" rx="17" fill="rgba(255,255,255,0.08)" stroke="rgba(255,255,255,0.12)"/>
+    <circle cx="18" cy="17" r="6" fill="#22C55E"/>
+    <circle cx="18" cy="17" r="9" fill="none" stroke="#22C55E" opacity="0.35"/>
+    <text x="32" y="21.5" font-family="Inter, Segoe UI, sans-serif" font-size="11.5" font-weight="700" letter-spacing="0.6" fill="white">PHASE 1 · LIVE</text>
+  </g>
+  <!-- stack pills -->
+  <g font-family="Inter, Segoe UI, sans-serif" font-size="10.5" font-weight="600" letter-spacing="0.4">
+    <rect x="680" y="92" width="68" height="26" rx="13" fill="rgba(34,211,238,0.16)" stroke="rgba(34,211,238,0.28)"/><text x="714" y="17" dy="92" text-anchor="middle" fill="#22D3EE">Python</text>
+    <rect x="756" y="92" width="54" height="26" rx="13" fill="rgba(129,140,248,0.16)" stroke="rgba(129,140,248,0.28)"/><text x="783" y="17" dy="92" text-anchor="middle" fill="#A5B4FC">dbt</text>
+    <rect x="680" y="124" width="74" height="26" rx="13" fill="rgba(56,189,248,0.14)" stroke="rgba(56,189,248,0.26)"/><text x="717" y="17" dy="124" text-anchor="middle" fill="#7DD3FC">DuckDB</text>
+    <rect x="762" y="124" width="76" height="26" rx="13" fill="rgba(255,255,255,0.07)" stroke="rgba(255,255,255,0.12)"/><text x="800" y="17" dy="124" text-anchor="middle" fill="#E2E8F0">Parquet</text>
+  </g>
+</svg>
